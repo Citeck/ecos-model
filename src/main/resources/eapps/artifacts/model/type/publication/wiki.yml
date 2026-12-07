@@ -12,6 +12,10 @@ storageType: ECOS_MODEL
 dashboardType: wiki
 
 model:
+  statuses:
+    - id: EMPTY
+  roles:
+    - id: EVERYONE
   attributes:
     - id: children
       name:

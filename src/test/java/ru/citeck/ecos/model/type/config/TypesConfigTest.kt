@@ -12,6 +12,7 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import ru.citeck.ecos.data.sql.domain.DbDomainFactory
+import ru.citeck.ecos.model.domain.workspace.listener.WikiRootProtectionListener
 import ru.citeck.ecos.model.lib.workspace.IdInWs
 import ru.citeck.ecos.model.lib.workspace.WorkspaceService
 import ru.citeck.ecos.model.type.service.TypesService
@@ -63,7 +64,8 @@ class TypesConfigTest {
         val typesConfig = TypesConfig(
             emodelTypeUtils,
             TypeDefResolver(workspaceService, emodelTypeUtils),
-            rawProv
+            rawProv,
+            WikiRootProtectionListener()
         )
         typesConfig.setDbDomainFactory(mock<DbDomainFactory>())
         typesConfig.setTypesRegistry(typesRegistry)

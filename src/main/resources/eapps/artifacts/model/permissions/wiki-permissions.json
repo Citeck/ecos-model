@@ -1,0 +1,12 @@
+{
+  "id": "wiki-permissions",
+  "typeRef": "emodel/type@wiki",
+  "permissions": {
+    "matrix": {
+      "EVERYONE": {
+        "ANY": "WRITE"
+      }
+    }
+  },
+  "attributes": {}
+}

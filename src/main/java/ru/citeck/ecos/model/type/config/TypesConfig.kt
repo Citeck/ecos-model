@@ -10,6 +10,7 @@ import ru.citeck.ecos.data.sql.records.DbRecordsDaoConfig
 import ru.citeck.ecos.data.sql.service.DbDataServiceConfig
 import ru.citeck.ecos.model.domain.doclib.api.records.DocLibRecordId
 import ru.citeck.ecos.model.domain.doclib.api.records.DocLibRecords
+import ru.citeck.ecos.model.domain.workspace.listener.WikiRootProtectionListener
 import ru.citeck.ecos.model.domain.workspace.service.EmodelWorkspaceService
 import ru.citeck.ecos.model.lib.utils.ModelUtils
 import ru.citeck.ecos.model.type.service.TypesService
@@ -26,11 +27,13 @@ import ru.citeck.ecos.webapp.lib.model.type.registry.EcosTypesRegistry
 class TypesConfig(
     val emodelTypeUtils: EModelTypeUtils,
     val typeDefResolver: TypeDefResolver,
-    val rawTypesProvider: TypesProvider
+    val rawTypesProvider: TypesProvider,
+    private val wikiRootProtectionListener: WikiRootProtectionListener
 ) {
 
     companion object {
         private val log = KotlinLogging.logger {}
+        private const val WIKI_TYPE_ID = "wiki"
     }
 
     private var dbDomainFactory: DbDomainFactory? = null
@@ -153,6 +156,10 @@ class TypesConfig(
                 )
                 .build()
         ).withSchema("ecos_data").build()
+
+        if (typeDef.id == WIKI_TYPE_ID && typeDef.workspace.isBlank()) {
+            recordsDao.addListener(wikiRootProtectionListener)
+        }
 
         return recordsDao
     }

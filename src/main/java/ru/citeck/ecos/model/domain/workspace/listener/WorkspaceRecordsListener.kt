@@ -37,7 +37,8 @@ class WorkspaceRecordsListener(
 ) : DbRecordsListenerAdapter() {
 
     companion object {
-        private const val WIKI_SOURCE_ID = "${AppName.EMODEL}/wiki"
+        private const val WIKI_SOURCE_LOCAL_ID = "wiki"
+        private const val WIKI_SOURCE_ID = "${AppName.EMODEL}/$WIKI_SOURCE_LOCAL_ID"
         private const val WIKI_ROOT_ASSOC = "wikiRoot"
 
         const val CREATOR_MEMBER_ID = "creator"
@@ -208,11 +209,27 @@ class WorkspaceRecordsListener(
 
     fun createWikiRoot(workspaceRef: EntityRef) {
         val wsId = workspaceRef.getLocalId()
+        val wikiRootId = "$wsId\$ROOT"
+        val wikiRootRef = EntityRef.create(AppName.EMODEL, WIKI_SOURCE_LOCAL_ID, wikiRootId)
+        val rootExists = !recordsService.getAtt(
+            wikiRootRef,
+            RecordConstants.ATT_NOT_EXISTS + ScalarType.BOOL_SCHEMA
+        ).asBoolean()
+        if (rootExists) {
+            recordsService.mutate(
+                wikiRootRef,
+                mapOf(
+                    RecordConstants.ATT_PARENT to workspaceRef,
+                    RecordConstants.ATT_PARENT_ATT to WIKI_ROOT_ASSOC
+                )
+            )
+            return
+        }
         val userLocale = Locale.of(I18nContext.getLocale().language)
         recordsService.create(
             WIKI_SOURCE_ID,
             mapOf(
-                "id" to "$wsId\$ROOT",
+                "id" to wikiRootId,
                 "title" to initialPageContent.title.getClosest(userLocale),
                 "text" to initialPageContent.text.getClosest(userLocale),
                 RecordConstants.ATT_PARENT to workspaceRef,
