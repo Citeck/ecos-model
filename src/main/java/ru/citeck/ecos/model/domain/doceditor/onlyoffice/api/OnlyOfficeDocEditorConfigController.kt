@@ -134,9 +134,12 @@ class OnlyOfficeDocEditorConfigController(
     }
 
     private fun getDocType(extension: String): String? {
+        if (extension == "pdf") {
+            return "pdf"
+        }
         return if ((
                 ".doc.docx.docm.dot.dotx.dotm.odt.fodt.ott" +
-                    ".rtf.txt.html.htm.mht.pdf.djvu.fb2.epub.xps"
+                    ".rtf.txt.html.htm.mht.djvu.fb2.epub.xps"
                 ).indexOf(extension) != -1
         ) {
             "text"
