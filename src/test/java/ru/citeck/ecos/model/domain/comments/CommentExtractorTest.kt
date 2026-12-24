@@ -110,4 +110,41 @@ class CommentExtractorTest {
         val text2 = extractor.extractCommentTextForEvent(LEXICAL_TEXT_WITH_IMAGES)
         assertThat(text2).doesNotContainIgnoringCase("/gateway/")
     }
+
+    @Test
+    fun escapedGatewayMarkupDoesNotExtractAttachmentsAndSurvivesEventText() {
+        val escaped = "<p>&lt;img src=\"/gateway/emodel/api/ecos/webapp/content?ref=temp-file%4011111111-1111-1111-1111-111111111111&amp;amp;att=content\"&gt; " +
+            "&lt;a href=\"/gateway/emodel/api/ecos/webapp/content?ref=emodel/temp-file@22222222-2222-2222-2222-222222222222\"&gt;doc&lt;/a&gt;</p>"
+
+        val cleaned = CommentValidator.removeVulnerabilities(escaped)
+
+        assertThat(extractor.extractAttachRefsFromText(escaped)).isEmpty()
+        assertThat(extractor.extractAttachRefsFromText(cleaned)).isEmpty()
+
+        val eventText = extractor.extractCommentTextForEvent(cleaned)
+        assertThat(eventText).contains("&lt;img")
+        assertThat(eventText).contains("&lt;a")
+        assertThat(eventText).contains("temp-file%4011111111-1111-1111-1111-111111111111")
+    }
+
+    @Test
+    fun mixedRealAndEscapedGatewayRefsExtractOnlyRealAttachment() {
+        val mixed = "<p>" +
+            "<img src=\"/gateway/emodel/api/ecos/webapp/content?ref=temp-file%40aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa&amp;att=content&amp;v=2\" alt=\"real\">" +
+            " example: &lt;img src=\"/gateway/emodel/api/ecos/webapp/content?ref=temp-file%40bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb&amp;att=content\"&gt;" +
+            "</p>"
+
+        val cleaned = CommentValidator.removeVulnerabilities(mixed)
+        val extracted = extractor.extractAttachRefsFromText(cleaned)
+
+        assertThat(extracted).containsOnlyKeys("temp-file%40aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        assertThat(extracted.values).containsExactly(
+            EntityRef.valueOf("temp-file@aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        )
+
+        val eventText = extractor.extractCommentTextForEvent(cleaned)
+        assertThat(eventText).doesNotContain("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+        assertThat(eventText).contains("&lt;img")
+        assertThat(eventText).contains("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+    }
 }

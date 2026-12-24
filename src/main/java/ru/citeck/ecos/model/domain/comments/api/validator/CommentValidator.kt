@@ -1,6 +1,5 @@
 package ru.citeck.ecos.model.domain.comments.api.validator
 
-import org.apache.commons.text.StringEscapeUtils
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -75,7 +74,7 @@ object CommentValidator {
             return ""
         }
         val dirty = Jsoup.parseBodyFragment(
-            removeNonPrintable(StringEscapeUtils.unescapeHtml4(data)),
+            removeNonPrintable(data),
             BASIC_URI_TO_REMOVE
         )
         val clean = cleanStyles(cleaner.clean(dirty))
