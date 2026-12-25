@@ -20,6 +20,10 @@ ecos:
   model:
     person:
       allowedRecordIdPattern: '^(\w+|\w[\w$/.-]+\w)$'
+    search:
+      semantic:
+        timeout: 5s
+        maxConcurrentRequests: 10
   idp:
     default-realm: ecos-app
   job:
