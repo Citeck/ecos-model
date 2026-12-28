@@ -43,15 +43,15 @@ class ContentCheckoutRecordsDao(
         }
         // File upload component sends: [{storage, name, url, data: {entityRef: "..."}, ...}]
         val item = if (content.isArray()) content[0] else content
-        val entityRefStr = item["data"]["entityRef"].asText().ifEmpty {
-            item["entityRef"].asText().ifEmpty {
+        val entityRefStr = item["data"]["entityRef"].asText().ifBlank {
+            item["entityRef"].asText().ifBlank {
                 item.asText()
             }
         }
-        if (entityRefStr.isEmpty()) {
+        if (entityRefStr.isBlank()) {
             return null
         }
-        return EntityRef.valueOf(entityRefStr)
+        return EntityRef.valueOf(entityRefStr).takeIf { it.isNotEmpty() }
     }
 
     class ActionData(

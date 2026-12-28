@@ -31,7 +31,7 @@ predicate:
       att: checkout:checkedOutMode?str
       val: MANUAL
     - t: eq
-      att: permissions._has.Write?bool!true
+      att: permissions._has.Write?bool!false
       val: true
     - t: eq
       att: checkout:checkedOutBy?localId

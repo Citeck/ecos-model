@@ -9,3 +9,5 @@ model:
       type: TEXT
     - id: content
       type: CONTENT
+    - id: secondaryContent
+      type: CONTENT

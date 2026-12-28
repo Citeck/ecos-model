@@ -30,34 +30,27 @@ class ContentCheckoutService(
         }
     }
 
-    fun checkout(ref: EntityRef, mode: Mode = Mode.MANUAL) {
-        validateContentWritePermission(ref)
-        val atts = AuthContext.runAsSystem {
-            recordsService.getAtts(
-                ref,
-                mapOf(
-                    "isCheckedOut" to ATT_IS_CHECKED_OUT,
-                    "checkedOutBy" to ATT_CHECKED_OUT_BY,
-                    "checkedOutMode" to ATT_CHECKED_OUT_MODE
-                )
-            ).getAtts()
-        }
-        val isCheckedOut = atts["isCheckedOut"].asBoolean()
-        val checkedOutBy = atts["checkedOutBy"].asText()
-        val checkedOutMode = parseMode(atts["checkedOutMode"].asText())
+    @JvmOverloads
+    fun checkout(
+        ref: EntityRef,
+        mode: Mode = Mode.MANUAL,
+        contentAtt: String = RecordConstants.ATT_CONTENT
+    ) {
+        validateContentWritePermission(ref, contentAtt)
+        val state = getCheckoutStateAsSystem(ref)
         val currentUser = AuthContext.getCurrentUser()
 
-        if (isCheckedOut) {
-            if (mode == Mode.EDITOR && checkedOutMode == Mode.EDITOR) {
+        if (state.isCheckedOut) {
+            if (mode == Mode.EDITOR && state.checkedOutMode == Mode.EDITOR) {
                 return
             }
-            if (checkedOutBy == currentUser && checkedOutMode == mode) {
+            if (currentUser.isNotBlank() && state.checkedOutBy == currentUser && state.checkedOutMode == mode) {
                 return
             }
-            val lockedBy = if (checkedOutMode == Mode.EDITOR) {
+            val lockedBy = if (state.checkedOutMode == Mode.EDITOR) {
                 "document editor"
             } else {
-                "'$checkedOutBy'"
+                "'${state.checkedOutBy}'"
             }
             error("Document content is already checked out by $lockedBy")
         }
@@ -76,11 +69,35 @@ class ContentCheckoutService(
         }
     }
 
-    fun cancelCheckout(ref: EntityRef) {
-        validateAuthorOrAdmin(ref)
+    @JvmOverloads
+    fun cancelCheckout(
+        ref: EntityRef,
+        contentAtt: String = RecordConstants.ATT_CONTENT
+    ) {
+        if (ref.isEmpty()) {
+            error("Permission denied: current user cannot modify content of this document")
+        }
+        val isSystemOrAdmin = AuthContext.isRunAsSystemOrAdmin()
+        if (!isSystemOrAdmin) {
+            validateContentWritePermission(ref, contentAtt)
+        }
+        val state = getCheckoutStateAsSystem(ref)
+        if (!state.isCheckedOut) {
+            return
+        }
+        if (!isSystemOrAdmin && state.checkedOutMode != Mode.EDITOR) {
+            val currentUser = AuthContext.getCurrentUser()
+            if (currentUser.isBlank() || state.checkedOutBy != currentUser) {
+                error(
+                    "Only the user who checked out the document content ('${state.checkedOutBy}') " +
+                        "or an admin can perform this action"
+                )
+            }
+        }
         removeCheckoutAspect(ref)
     }
 
+    @JvmOverloads
     fun checkin(
         ref: EntityRef,
         content: EntityRef,
@@ -88,10 +105,19 @@ class ContentCheckoutService(
         majorVersion: Boolean = false,
         contentAtt: String = RecordConstants.ATT_CONTENT
     ) {
-        if (!isCheckedOut(ref)) {
+        val effectiveContentAtt = contentAtt.ifBlank { RecordConstants.ATT_CONTENT }
+        validateContentWritePermission(ref, effectiveContentAtt)
+        val state = getCheckoutStateAsSystem(ref)
+        if (!state.isCheckedOut) {
             error("Document is not checked out. Checkin is not allowed.")
         }
-        validateCheckinAllowed(ref)
+        if (!AuthContext.isRunAsSystem() && state.checkedOutMode != Mode.EDITOR) {
+            val currentUser = AuthContext.getCurrentUser()
+            if (currentUser.isBlank() || state.checkedOutBy != currentUser) {
+                error("Only the user who checked out the document content ('${state.checkedOutBy}') can check in")
+            }
+        }
+        validateContentReadPermission(content)
         val versionDiff = if (majorVersion) "+1.0" else "+0.1"
         AuthContext.runAsSystem {
             recordsService.mutate(
@@ -99,7 +125,7 @@ class ContentCheckoutService(
                 mapOf(
                     "version:version" to versionDiff,
                     "version:comment" to comment,
-                    contentAtt to content
+                    effectiveContentAtt to content
                 )
             )
         }
@@ -113,21 +139,14 @@ class ContentCheckoutService(
     )
 
     fun getCheckoutState(ref: EntityRef): CheckoutState {
-        val atts = AuthContext.runAsSystem {
-            recordsService.getAtts(
-                ref,
-                mapOf(
-                    "isCheckedOut" to ATT_IS_CHECKED_OUT,
-                    "checkedOutBy" to ATT_CHECKED_OUT_BY,
-                    "checkedOutMode" to ATT_CHECKED_OUT_MODE
-                )
-            ).getAtts()
+        if (ref.isEmpty()) {
+            return CheckoutState(
+                isCheckedOut = false,
+                checkedOutBy = "",
+                checkedOutMode = null
+            )
         }
-        return CheckoutState(
-            isCheckedOut = atts["isCheckedOut"].asBoolean(),
-            checkedOutBy = atts["checkedOutBy"].asText(),
-            checkedOutMode = parseMode(atts["checkedOutMode"].asText())
-        )
+        return readCheckoutState(ref)
     }
 
     fun isCheckedOut(ref: EntityRef): Boolean {
@@ -140,6 +159,28 @@ class ContentCheckoutService(
 
     fun getCheckedOutMode(ref: EntityRef): Mode? {
         return getCheckoutState(ref).checkedOutMode
+    }
+
+    private fun getCheckoutStateAsSystem(ref: EntityRef): CheckoutState {
+        return AuthContext.runAsSystem {
+            readCheckoutState(ref)
+        }
+    }
+
+    private fun readCheckoutState(ref: EntityRef): CheckoutState {
+        val atts = recordsService.getAtts(
+            ref,
+            mapOf(
+                "isCheckedOut" to ATT_IS_CHECKED_OUT,
+                "checkedOutBy" to ATT_CHECKED_OUT_BY,
+                "checkedOutMode" to ATT_CHECKED_OUT_MODE
+            )
+        ).getAtts()
+        return CheckoutState(
+            isCheckedOut = atts["isCheckedOut"].asBoolean(),
+            checkedOutBy = atts["checkedOutBy"].asText(),
+            checkedOutMode = parseMode(atts["checkedOutMode"].asText())
+        )
     }
 
     private fun removeCheckoutAspect(ref: EntityRef) {
@@ -157,48 +198,47 @@ class ContentCheckoutService(
         }
     }
 
-    private fun validateContentWritePermission(ref: EntityRef) {
+    private fun validateContentWritePermission(
+        ref: EntityRef,
+        contentAtt: String = RecordConstants.ATT_CONTENT
+    ) {
+        if (ref.isEmpty()) {
+            error("Permission denied: current user cannot modify content of this document")
+        }
         if (AuthContext.isRunAsSystem()) {
             return
         }
+        val effectiveContentAtt = contentAtt.ifBlank { RecordConstants.ATT_CONTENT }
         val perms = recordsService.getAtts(
             ref,
             mapOf(
-                "hasWrite" to "permissions._has.Write?bool!true",
-                "isContentProtected" to "${RecordConstants.ATT_EDGE}.${RecordConstants.ATT_CONTENT}.protected?bool!"
+                "notExists" to "${RecordConstants.ATT_NOT_EXISTS}?bool!false",
+                "hasWrite" to "permissions._has.Write?bool!false",
+                "isContentProtected" to "${RecordConstants.ATT_EDGE}.$effectiveContentAtt.protected?bool!"
             )
         ).getAtts()
-        if (!perms["hasWrite"].asBoolean() || perms["isContentProtected"].asBoolean()) {
+        if (perms["notExists"].asBoolean() || !perms["hasWrite"].asBoolean() || perms["isContentProtected"].asBoolean()) {
             error("Permission denied: current user cannot modify content of this document")
         }
     }
 
-    private fun validateCheckinAllowed(ref: EntityRef) {
+    private fun validateContentReadPermission(contentRef: EntityRef) {
+        if (contentRef.isEmpty()) {
+            error("Permission denied: current user cannot read source content")
+        }
         if (AuthContext.isRunAsSystem()) {
             return
         }
-        validateModeAndAuthor(ref, "can check in")
-    }
-
-    private fun validateAuthorOrAdmin(ref: EntityRef) {
-        if (AuthContext.isRunAsSystemOrAdmin()) {
-            return
-        }
-        if (!isCheckedOut(ref)) {
-            return
-        }
-        validateModeAndAuthor(ref, "or an admin can perform this action")
-    }
-
-    private fun validateModeAndAuthor(ref: EntityRef, errorSuffix: String) {
-        val state = getCheckoutState(ref)
-        if (state.checkedOutMode == Mode.EDITOR) {
-            validateContentWritePermission(ref)
-            return
-        }
-        val currentUser = AuthContext.getCurrentUser()
-        if (state.checkedOutBy != currentUser) {
-            error("Only the user who checked out the document content ('${state.checkedOutBy}') $errorSuffix")
+        val perms = recordsService.getAtts(
+            contentRef,
+            mapOf(
+                "notExists" to "${RecordConstants.ATT_NOT_EXISTS}?bool!false",
+                "hasRead" to "permissions._has.Read?bool!false",
+                "isContentUnreadable" to "${RecordConstants.ATT_EDGE}.${RecordConstants.ATT_CONTENT}.unreadable?bool!"
+            )
+        ).getAtts()
+        if (perms["notExists"].asBoolean() || !perms["hasRead"].asBoolean() || perms["isContentUnreadable"].asBoolean()) {
+            error("Permission denied: current user cannot read source content")
         }
     }
 }

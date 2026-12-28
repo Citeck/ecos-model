@@ -35,7 +35,7 @@ class ContentCheckoutListener(
         }
         if (data.checkedOutMode == ContentCheckoutService.Mode.MANUAL.name) {
             val currentUser = AuthContext.getCurrentUser()
-            if (currentUser == data.checkedOutBy) {
+            if (currentUser.isNotBlank() && currentUser == data.checkedOutBy) {
                 return
             }
             error("Document content is checked out by '${data.checkedOutBy}'. Content modification is not allowed.")

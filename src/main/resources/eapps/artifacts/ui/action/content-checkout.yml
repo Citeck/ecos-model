@@ -16,7 +16,7 @@ predicate:
   t: and
   val:
     - t: eq
-      att: permissions._has.Write?bool!true
+      att: permissions._has.Write?bool!false
       val: true
     - t: eq
       att: _has._content?bool

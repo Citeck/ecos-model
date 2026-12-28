@@ -133,7 +133,8 @@ class OnlyOfficeDocEditorCallbackController(
                     contentAtt = contentAtt
                 )
             } else if (status == 4 || status == 6) {
-                checkoutService.cancelCheckout(jwtData.ref)
+                val contentAtt = jwtData.att.ifBlank { RecordConstants.ATT_CONTENT }
+                checkoutService.cancelCheckout(jwtData.ref, contentAtt)
             }
             Json.mapper.toBytesNotNull(CallbackResponse())
         }

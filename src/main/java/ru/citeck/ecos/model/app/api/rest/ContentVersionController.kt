@@ -32,27 +32,34 @@ class ContentVersionController(
         @RequestParam("description") description: String?,
         @RequestParam("majorversion") majorversion: Boolean?
     ): String {
-        val permissions = recordsService.getAtts(
-            entityRef,
-            mapOf(
-                "hasWrite" to "permissions._has.Write?bool!true",
-                "isContentProtected" to "${RecordConstants.ATT_EDGE}.${RecordConstants.ATT_CONTENT}.protected?bool!"
-            )
-        ).getAtts()
-        val hasWrite = permissions["hasWrite"].asBoolean()
-        val isContentProtected = permissions["isContentProtected"].asBoolean()
-
-        if (!hasWrite || isContentProtected) {
+        val fileRef = EntityRef.valueOf(entityRef)
+        if (fileRef.isEmpty()) {
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Permission Denied")
         }
 
-        val fileRef = EntityRef.valueOf(entityRef)
+        val permissions = recordsService.getAtts(
+            fileRef,
+            mapOf(
+                "notExists" to "${RecordConstants.ATT_NOT_EXISTS}?bool!false",
+                "hasWrite" to "permissions._has.Write?bool!false",
+                "isContentProtected" to "${RecordConstants.ATT_EDGE}.${RecordConstants.ATT_CONTENT}.protected?bool!"
+            )
+        ).getAtts()
+        val notExists = permissions["notExists"].asBoolean()
+        val hasWrite = permissions["hasWrite"].asBoolean()
+        val isContentProtected = permissions["isContentProtected"].asBoolean()
+
+        if (notExists || !hasWrite || isContentProtected) {
+            throw ResponseStatusException(HttpStatus.FORBIDDEN, "Permission Denied")
+        }
+
         val checkoutState = checkoutService.getCheckoutState(fileRef)
         if (checkoutState.isCheckedOut) {
             if (checkoutState.checkedOutMode == ContentCheckoutService.Mode.EDITOR) {
                 throw ResponseStatusException(HttpStatus.FORBIDDEN, "Document is being edited in document editor")
             }
-            if (checkoutState.checkedOutBy != AuthContext.getCurrentUser()) {
+            val currentUser = AuthContext.getCurrentUser()
+            if (currentUser.isBlank() || checkoutState.checkedOutBy != currentUser) {
                 throw ResponseStatusException(HttpStatus.FORBIDDEN, "Document is checked out by another user")
             }
         }
