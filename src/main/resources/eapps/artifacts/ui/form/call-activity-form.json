@@ -216,6 +216,7 @@
                   {
                     "type": "textarea",
                     "key": "recording-aspect:summary",
+                    "viewAsMarkdown": true,
                     "label": {
                       "ru": "Резюме",
                       "en": "Summary"
