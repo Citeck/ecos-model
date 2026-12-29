@@ -1,9 +1,11 @@
 package ru.citeck.ecos.model.domain.activity.api.records
 
 import org.springframework.stereotype.Component
+import ru.citeck.ecos.commons.exception.I18nRuntimeException
 import ru.citeck.ecos.context.lib.auth.AuthContext
 import ru.citeck.ecos.model.domain.activity.config.ActivityConfiguration
 import ru.citeck.ecos.model.domain.comments.api.records.COMMENT_DAO_ID
+import ru.citeck.ecos.model.lib.status.constants.StatusConstants
 import ru.citeck.ecos.records2.RecordConstants
 import ru.citeck.ecos.records2.predicate.PredicateService
 import ru.citeck.ecos.records2.predicate.PredicateUtils
@@ -36,21 +38,12 @@ class ActivityRecordsProxy :
 
     companion object {
         const val COMMENT_ID_PREFIX = "comment$"
-        private const val STATUS_COMPLETED = "completed"
+        private const val PERMISSION_DENIED_DELETE_KEY = "ecos-data.permission-denied.delete"
     }
 
     override fun getRecordsAtts(recordIds: List<String>): List<*>? {
 
-        val commentIds = mutableListOf<ValWithIdx<String>>()
-        val activityIds = mutableListOf<ValWithIdx<String>>()
-
-        recordIds.forEachIndexed { idx, recordId ->
-            if (recordId.startsWith(COMMENT_ID_PREFIX)) {
-                commentIds.add(ValWithIdx(recordId, idx))
-            } else {
-                activityIds.add(ValWithIdx(recordId, idx))
-            }
-        }
+        val (commentIds, activityIds) = partitionRecordIds(recordIds)
 
         val actResult = super.getRecordsAtts(activityIds.map { it.value })
             ?: error("getRecordAtts is null. Ids: $activityIds")
@@ -141,29 +134,78 @@ class ActivityRecordsProxy :
     }
 
     override fun delete(recordIds: List<String>): List<DelStatus> {
-        val (commentIds, activityIds) = recordIds.partition { id ->
-            id.startsWith(COMMENT_ID_PREFIX)
+        if (recordIds.isEmpty()) {
+            return emptyList()
         }
-        val result = mutableListOf<DelStatus>()
+
+        val (commentIds, activityIds) = partitionRecordIds(recordIds)
+
+        val fullResult = ArrayList<ValWithIdx<DelStatus>>(recordIds.size)
+
         if (activityIds.isNotEmpty()) {
-            for (activityId in activityIds) {
-                val activityRef = EntityRef.create(AppName.EMODEL, ActivityConfiguration.ACTIVITY_DAO_ID, activityId)
-                val activityData = recordsService.getAtts(activityRef, ActivityData::class.java)
-                if (activityData.isPlannedActivity && STATUS_COMPLETED != activityData.status) {
+            val distinctActivityIds = activityIds.map { it.value }.distinct()
+            val activityRefs = distinctActivityIds.map {
+                EntityRef.create(AppName.EMODEL, ActivityConfiguration.ACTIVITY_DAO_ID, it)
+            }
+            val activityDataList = recordsService.getAtts(activityRefs, ActivityData::class.java)
+
+            if (!AuthContext.isRunAsSystem()) {
+                activityRefs.forEachIndexed { idx, activityRef ->
+                    val activityData = activityDataList.getOrNull(idx)
+                    if (activityData == null || activityData.notExists || !activityData.hasWrite) {
+                        throw I18nRuntimeException(
+                            PERMISSION_DENIED_DELETE_KEY,
+                            mapOf("recordRef" to activityRef)
+                        )
+                    }
+                }
+
+                if (commentIds.isNotEmpty()) {
+                    val distinctCommentRefs = commentIds
+                        .map { it.value.substringAfter('$') }
+                        .distinct()
+                        .map { EntityRef.create(AppName.EMODEL, COMMENT_DAO_ID, it) }
+                    val commentDataList = recordsService.getAtts(distinctCommentRefs, CommentDeleteData::class.java)
+                    distinctCommentRefs.forEachIndexed { idx, commentRef ->
+                        val commentData = commentDataList.getOrNull(idx)
+                        if (commentData == null || commentData.notExists || !commentData.hasWrite) {
+                            throw I18nRuntimeException(
+                                PERMISSION_DENIED_DELETE_KEY,
+                                mapOf("recordRef" to commentRef)
+                            )
+                        }
+                    }
+                }
+            }
+
+            activityRefs.forEachIndexed { idx, activityRef ->
+                val activityData = activityDataList.getOrNull(idx)
+                if (activityData != null &&
+                    !activityData.notExists &&
+                    activityData.isPlannedActivity &&
+                    activityData.status in CancelActivityRecordsDao.CANCELLABLE_STATUSES
+                ) {
                     cancelActivity(activityRef)
                 }
             }
-            result.addAll(super.delete(activityIds))
+
+            val activityDelStatuses = super.delete(activityIds.map { it.value })
+            activityDelStatuses.forEachIndexed { idx, status ->
+                fullResult.add(ValWithIdx(status, activityIds[idx].idx))
+            }
         }
 
         if (commentIds.isNotEmpty()) {
-            val commentRecordsToDelete = commentIds.map { id ->
-                EntityRef.create(AppName.EMODEL, COMMENT_DAO_ID, id.substringAfter('$'))
+            val commentRecordsToDelete = commentIds.map {
+                EntityRef.create(AppName.EMODEL, COMMENT_DAO_ID, it.value.substringAfter('$'))
             }
             val delStatuses = recordsService.delete(commentRecordsToDelete)
-            result.addAll(delStatuses)
+            delStatuses.forEachIndexed { idx, status ->
+                fullResult.add(ValWithIdx(status, commentIds[idx].idx))
+            }
         }
-        return result
+
+        return fullResult.sortedBy { it.idx }.map { it.value }
     }
 
     override fun queryRecords(recsQuery: RecordsQuery): RecsQueryRes<Any>? {
@@ -267,11 +309,40 @@ class ActivityRecordsProxy :
         )
     }
 
+    private fun partitionRecordIds(recordIds: List<String>): PartitionedRecordIds {
+        val commentIds = mutableListOf<ValWithIdx<String>>()
+        val activityIds = mutableListOf<ValWithIdx<String>>()
+        recordIds.forEachIndexed { idx, recordId ->
+            if (recordId.startsWith(COMMENT_ID_PREFIX)) {
+                commentIds.add(ValWithIdx(recordId, idx))
+            } else {
+                activityIds.add(ValWithIdx(recordId, idx))
+            }
+        }
+        return PartitionedRecordIds(commentIds = commentIds, activityIds = activityIds)
+    }
+
+    private data class PartitionedRecordIds(
+        val commentIds: List<ValWithIdx<String>>,
+        val activityIds: List<ValWithIdx<String>>
+    )
+
     data class ActivityData(
-        @AttName("_type.isSubTypeOf.planned-activity?bool!")
-        val isPlannedActivity: Boolean,
-        @AttName("_status?str")
-        val status: String
+        @AttName("${RecordConstants.ATT_NOT_EXISTS}?bool!false")
+        val notExists: Boolean = false,
+        @AttName("permissions._has.Write?bool!false")
+        val hasWrite: Boolean = false,
+        @AttName("_type.isSubTypeOf.planned-activity?bool!false")
+        val isPlannedActivity: Boolean = false,
+        @AttName("${StatusConstants.ATT_STATUS}?str")
+        val status: String? = null
+    )
+
+    data class CommentDeleteData(
+        @AttName("${RecordConstants.ATT_NOT_EXISTS}?bool!false")
+        val notExists: Boolean = false,
+        @AttName("permissions._has.Write?bool!false")
+        val hasWrite: Boolean = false
     )
 
     private class ProxyCommentVal(
